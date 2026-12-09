@@ -14,3 +14,9 @@ html,body{height:100%;overflow:hidden;overscroll-behavior:none}body{display:flex
 .key-help{font-size:14px;line-height:1.55;overflow-wrap:anywhere}.key-help h3,.key-help h4{margin:10px 0 5px}.key-help ol{padding-left:1.5em;margin:6px 0 12px}.key-help li{margin:5px 0}.key-help a{color:var(--accent);text-decoration:underline}.key-help p{margin:8px 0}#keyHelpToggle{width:100%;text-align:left}
 
 #list .quote-row.live-price .qr-price{color:#111} @media(prefers-color-scheme:dark){:root:not([data-theme=light]) #list .quote-row.live-price .qr-price{color:#fff}} :root[data-theme=dark] #list .quote-row.live-price .qr-price{color:#fff} #titlebar #session[aria-pressed=true]{background:var(--accent);color:var(--bg)} @media(max-width:390px){#titlebar .bar{gap:3px}#titlebar button{padding-inline:5px;font-size:12px}#titlebar strong{font-size:12px}}
+
+/* v0.18 */
+#titlebar .bar{flex-wrap:nowrap}#titlebar #refresh{min-height:46px;min-width:78px;padding:8px 12px;font-size:17px;font-weight:700;background:var(--accent);color:var(--bg);white-space:nowrap}#titlebar #session,#titlebar #settings{white-space:nowrap}#api{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.api-signal{font-size:13px;white-space:nowrap}#list .quote-row{min-height:58px}@media(max-width:390px){#titlebar #refresh{min-width:72px;padding:7px 9px;font-size:16px}#titlebar .bar strong{white-space:nowrap}}
+
+/* v0.19 */
+#titlebar #session:disabled{opacity:.55;cursor:default}
