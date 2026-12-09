@@ -1,158 +1,23 @@
-(()=>{"use strict";
-const $=id=>document.getElementById(id), pages=[...document.querySelectorAll(".page")], back=$("back"), title=$("title");
-let current="home", stream=null, scanRAF=0, fileData=null, blocks=[], blockIndex=0, recv=null, scanEnableAt=0, scanning=false, lastSeenKey="", lastSeenAt=0, autoTimer=null, autoRunning=false, normalResultText="";
-let transferSource=null;
-const START=new Uint8Array([0xD3,0x51,0x52,0x43]), SHORT=new Uint8Array([0xD3,0x43]);
-const VERSION1=1, VERSION2=2, VERSION3=3, MODE_LEGACY=0;
-
-function go(id){
-  stopAuto();stopCamera();
-  pages.forEach(p=>p.classList.toggle("active",p.id===id));current=id;
-  const cq=$("copyQR");if(cq)cq.classList.add("hidden");
-  back.classList.toggle("hidden",id==="home");const sh=$("settingsHome");if(sh)sh.classList.toggle("hidden",id!=="home");
-  title.textContent=id==="home"?"QR通信":({send:"送信 / 表示",show:"送信",receive:"受信 / 読込",settings:"設定"}[id]||"QR通信");
-  if(id==="receive"){resetReceiveState();startCamera("environment");}
-}
-document.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>go(b.dataset.go));
-back.onclick=()=>go("home");$("end").onclick=()=>go("home");$("stop").onclick=()=>go("home");
-
-function resetReceiveState(){
-  $("receive").classList.remove("receiveDone");
-  recv=null;
-  scanning=false; lastSeenKey=""; lastSeenAt=0; scanEnableAt=0;
-  $("recvStatus").classList.remove("receiveGuide","singleQRDone");$("recvStatus").textContent="コードを認識枠内に合わせてください";
-  const startBtn=$("startRead");if(startBtn){startBtn.classList.remove("hidden");startBtn.disabled=false;startBtn.textContent="読取開始";}
-  const rbs=$("receiveBlockStatus");if(rbs){rbs.classList.add("hidden");rbs.innerHTML="";}
-  $("bar").style.width="0%";$("result").textContent="";normalResultText="";$("result").classList.add("hidden");$("copy").classList.add("hidden");$("save").classList.add("hidden");$("copy").onclick=null;clearTimeout($("copy")._feedbackTimer);$("copy").textContent="コピー";$("save").onclick=null;
-  const v=$("video"),cap=$("capturedCanvas"),guide=$("cameraGuide");
-  if(v)v.classList.remove("hidden");if(cap){cap.classList.add("hidden");const cx=cap.getContext("2d");cx.clearRect(0,0,cap.width||1,cap.height||1)}if(guide)guide.classList.remove("hidden");
-}
-function senderStatus(){if(!blocks.length)return;$("sendStatus").innerHTML='<div class="blockStatus"><span class="label">送信中</span><span class="current">'+(blockIndex+1)+'</span><span class="total">/ '+blocks.length+'</span></div>';}
-function receiverStatus(done,total){const el=$("receiveBlockStatus");if(!el)return;el.classList.remove("hidden");el.innerHTML='<span class="label">受信済み</span><span class="current">'+done+'</span><span class="total">/ '+total+'</span>';}
-
-function stopAuto(){if(autoTimer){clearInterval(autoTimer);autoTimer=null}autoRunning=false;const b=$("autoToggle");if(b){b.textContent="▶ 一定間隔自動";b.disabled=!blocks.length}}
-function startAuto(){if(!blocks.length||autoRunning)return;autoRunning=true;const b=$("autoToggle");if(b)b.textContent="⏸ 停止";const intervalMs=parseInt(($("autoInterval")&&$("autoInterval").value)||localStorage.autoInterval||"150",10);autoTimer=setInterval(()=>{if(blockIndex>=blocks.length-1){stopAuto();return}blockIndex++;renderBlock();},intervalMs)}
-function toggleAuto(){autoRunning?stopAuto():startAuto()}
-
-$("fileBtn").onclick=()=>$("file").click();
-$("file").onchange=async e=>{let f=e.target.files[0];if(!f)return;fileData={name:f.name,bytes:new Uint8Array(await f.arrayBuffer())};$("fileInfo").textContent=`📄 ${f.name}  ${f.size.toLocaleString()} bytes`;};
-function bytesText(){return new TextEncoder().encode($("text").value)}
-function concat(...aa){let n=aa.reduce((s,a)=>s+a.length,0),o=new Uint8Array(n),p=0;aa.forEach(a=>{o.set(a,p);p+=a.length});return o}
-function u16(n){return new Uint8Array([(n>>>8)&255,n&255])}
-function randomSession(){const x=new Uint8Array(4);crypto.getRandomValues(x);return x}
-function sameBytes(a,b){if(!a||!b||a.length!==b.length)return false;for(let i=0;i<a.length;i++)if(a[i]!==b[i])return false;return true}
-function makeBlocks(bytes,type,name=""){
-  const size=+$("block").value,payloads=[];for(let p=0;p<bytes.length||p===0;p+=size)payloads.push(bytes.slice(p,p+size));
-  if(payloads.length>65535)throw Error("65535ブロックを超えるデータは対象外です");
-  const total=payloads.length,out=[],meta=type===2?new TextEncoder().encode(name):new Uint8Array();if(meta.length>255)throw Error("ファイル名が長すぎます");
-  out.push(concat(START,new Uint8Array([VERSION3,type]),u16(total),u16(1),type===2?new Uint8Array([meta.length]):new Uint8Array(),meta,payloads[0]));
-  for(let i=1;i<total;i++)out.push(concat(SHORT,u16(i+1),payloads[i]));
-  return out;
-}
-function binaryString(u8){let s="";for(let i=0;i<u8.length;i++)s+=String.fromCharCode(u8[i]);return s}
-function drawQRToCanvas(c,data,ecc="M"){const ctx=c.getContext("2d");ctx.clearRect(0,0,c.width,c.height);const qr=qrcode(0,ecc);qr.addData(binaryString(data),"Byte");qr.make();const n=qr.getModuleCount(),pad=Math.max(10,Math.round(c.width*.04)),cell=Math.max(1,Math.floor((c.width-pad*2)/n)),used=cell*n,x=(c.width-used)/2,y=x;ctx.fillStyle="#fff";ctx.fillRect(0,0,c.width,c.height);ctx.fillStyle="#000";for(let r=0;r<n;r++)for(let col=0;col<n;col++)if(qr.isDark(r,col))ctx.fillRect(x+col*cell,y+r*cell,cell,cell)}
-function drawQR(data){try{drawQRToCanvas($("qrCanvas"),data,$("ecc").value)}catch(e){alert("QR生成に失敗しました: "+e.message)}}
-function drawHomeQR(){const c=$("homeQR");if(!c||!window.qrcode)return;try{const qr=qrcode(0,"M");qr.addData("https://sugarware.github.io/QR-Comm/","Byte");qr.make();const ctx=c.getContext("2d"),n=qr.getModuleCount(),pad=20,cell=Math.floor((c.width-pad*2)/n),used=cell*n,x=(c.width-used)/2,y=x;ctx.fillStyle="#fff";ctx.fillRect(0,0,c.width,c.height);ctx.fillStyle="#000";for(let r=0;r<n;r++)for(let col=0;col<n;col++)if(qr.isDark(r,col))ctx.fillRect(x+col*cell,y+r*cell,cell,cell)}catch(e){console.error(e)}}
-
-$("normalQR").onclick=()=>{let t=$("text").value;if(!t){alert("テキストを入力してください");return}transferSource=null;blocks=[];go("show");if($("copyQR"))$("copyQR").classList.remove("hidden");$("sendStatus").textContent="通常QR";if($("showHelp"))$("showHelp").classList.add("hidden");$("waitText").textContent="相手に読み取ってもらってください";$("back10").classList.add("hidden");$("prev").classList.add("hidden");$("next").classList.add("hidden");$("autoToggle").classList.add("hidden");drawQR(new TextEncoder().encode(t))};
-
-$("commQR").onclick=()=>{try{
-  if($("copyQR"))$("copyQR").classList.add("hidden");if($("showHelp"))$("showHelp").classList.remove("hidden");
-  const type=fileData?2:1,bytes=fileData?fileData.bytes:bytesText();if(!bytes.length){alert("テキストまたはファイルを指定してください");return}
-  transferSource={type,bytes,name:fileData?.name||""};blockIndex=0;blocks=makeBlocks(bytes,type,transferSource.name);go("show");
-  $("back10").classList.remove("hidden");$("prev").classList.remove("hidden");$("next").classList.remove("hidden");$("autoToggle").classList.remove("hidden");
-  renderBlock();
-}catch(e){alert(e.message)}};
-
-function clearQR(){const c=$("qrCanvas"),ctx=c.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,c.width,c.height)}
-function setLegacyControls(enabled=true){const dis=!enabled;$("back10").disabled=dis||blockIndex===0;$("prev").disabled=dis||blockIndex===0;$("next").disabled=dis||!blocks.length||blockIndex===blocks.length-1;$("autoToggle").disabled=dis||blocks.length<=1}
-function renderBlock(){if(!blocks.length)return;senderStatus();$("waitText").textContent="相手の読み取りを待っています…";drawQR(blocks[blockIndex]);setLegacyControls(true);}
-
-$("copyQR").onclick=async()=>{try{const c=$("qrCanvas");const blob=await new Promise((resolve,reject)=>c.toBlob(b=>b?resolve(b):reject(new Error("PNG変換に失敗しました")),"image/png"));if(!navigator.clipboard?.write||typeof ClipboardItem==="undefined")throw new Error("このブラウザは画像のクリップボードコピーに対応していません");await navigator.clipboard.write([new ClipboardItem({"image/png":blob})]);const w=$("waitText");if(w){const prev=w.textContent;w.textContent="コピーしました";setTimeout(()=>{if(w.textContent==="コピーしました")w.textContent=prev},1200)}}catch(e){alert("QR画像をコピーできませんでした: "+e.message)}};
-$("back10").onclick=()=>{stopAuto();blockIndex=Math.max(0,blockIndex-10);renderBlock()};
-$("prev").onclick=()=>{stopAuto();if(blockIndex>0){blockIndex--;renderBlock()}};
-$("next").onclick=()=>{stopAuto();if(blockIndex<blocks.length-1){blockIndex++;renderBlock()}};
-$("autoToggle").onclick=toggleAuto;
-
-
-
-
-
-
-
-
-
-
-
-
-async function startCamera(facing="environment"){
-  if(!navigator.mediaDevices?.getUserMedia){$("recvStatus").textContent="カメラAPIに対応していません";return}
-  try{await openReceiveCamera(facing);scanEnableAt=0;scanning=false;$("recvStatus").classList.remove("singleQRDone");$("recvStatus").classList.add("receiveGuide");$("recvStatus").textContent="コードを認識枠内に合わせ、読取開始を押してください"}catch(e){$("recvStatus").textContent="カメラを開始できません: "+e.name}
-}
-async function openReceiveCamera(facing){
-  const v=$("video");try{v.pause()}catch(e){}if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}v.srcObject=null;
-  const res=($("cameraResolution")&&$("cameraResolution").value)||localStorage.cameraResolution||"xga",fps=parseInt((($("cameraFrameRate")&&$("cameraFrameRate").value)||localStorage.cameraFrameRate||"60"),10),w=res==="vga"?640:1024,h=res==="vga"?480:768;
-  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:facing},width:{ideal:w},height:{ideal:h},frameRate:{ideal:fps}},audio:false});v.srcObject=stream;await v.play();startCameraPeriodMeasurement(v);await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
-}
-
-function stopCamera(){if(scanRAF)cancelAnimationFrame(scanRAF);scanRAF=0;scanning=false;const v=$("video");try{v.pause()}catch(e){}if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}v.srcObject=null;scanEnableAt=0}
-$("startRead").onclick=()=>{if(!stream)return;const b=$("startRead");b.disabled=true;b.textContent="安定待ち…";$("recvStatus").classList.remove("receiveGuide","singleQRDone");$("recvStatus").textContent="端末を動かさず、そのままお待ちください";scanning=true;scanEnableAt=performance.now()+300;if(scanRAF)cancelAnimationFrame(scanRAF);scanRAF=requestAnimationFrame(scan);setTimeout(()=>{if(scanning){b.classList.add("hidden");$("recvStatus").textContent="読取中…"}},300)};
-function scan(){
-  if(!scanning)return;const v=$("video"),c=$("scanCanvas"),ctx=c.getContext("2d",{willReadFrequently:true});
-  if(performance.now()>=scanEnableAt&&v.readyState>=2&&v.videoWidth>0&&v.videoHeight>0){const side=Math.min(768,v.videoWidth,v.videoHeight),sx=Math.floor((v.videoWidth-side)/2),sy=Math.floor((v.videoHeight-side)/2);c.width=side;c.height=side;ctx.clearRect(0,0,side,side);ctx.drawImage(v,sx,sy,side,side,0,0,side,side);const im=ctx.getImageData(0,0,side,side),code=window.jsQR&&jsQR(im.data,side,side,{inversionAttempts:"dontInvert"});if(code)handleDecoded(code)}
-  if(scanning)scanRAF=requestAnimationFrame(scan);
-}
-function captureRecognized(code,sourceCanvas=null){const src=sourceCanvas||$("scanCanvas"),dst=$("capturedCanvas"),v=$("video"),guide=$("cameraGuide");if(!src||!dst||!src.width)return;let x=0,y=0,w=src.width,h=src.height;if(code&&code.location){const pts=[code.location.topLeftCorner,code.location.topRightCorner,code.location.bottomRightCorner,code.location.bottomLeftCorner].filter(Boolean);if(pts.length){const xs=pts.map(p=>p.x),ys=pts.map(p=>p.y),minx=Math.min(...xs),maxx=Math.max(...xs),miny=Math.min(...ys),maxy=Math.max(...ys),m=Math.max(20,Math.round(Math.max(maxx-minx,maxy-miny)*.18));x=Math.max(0,Math.floor(minx-m));y=Math.max(0,Math.floor(miny-m));w=Math.min(src.width-x,Math.ceil(maxx-minx+2*m));h=Math.min(src.height-y,Math.ceil(maxy-miny+2*m))}}dst.width=Math.max(1,w);dst.height=Math.max(1,h);dst.getContext("2d").drawImage(src,x,y,w,h,0,0,w,h);if(v)v.classList.add("hidden");dst.classList.remove("hidden");if(guide)guide.classList.add("hidden")}
-function rawBytes(code){if(code.binaryData)return new Uint8Array(code.binaryData);return new TextEncoder().encode(code.data||"")}
-function eq(a,b,off=0){if(a.length<off+b.length)return false;for(let i=0;i<b.length;i++)if(a[off+i]!==b[i])return false;return true}
-function parseStart(b){
-  if(!eq(b,START)||b.length<8)return null;const ver=b[4],type=b[5];if(type!==1&&type!==2)return null;
-  let total,no,p;
-  if(ver===VERSION1){
-    total=b[6];no=b[7];p=8;
-  }else if(ver===VERSION2){
-    // v0.5x Legacy互換: Mode 1B + Session ID 4B + Total 1B + Block 1B
-    if(b.length<13||b[6]!==MODE_LEGACY)return null;total=b[11];no=b[12];p=13;
-  }else if(ver===VERSION3){
-    if(b.length<10)return null;total=(b[6]<<8)|b[7];no=(b[8]<<8)|b[9];p=10;
-  }else return null;
-  if(!total||no!==1)return null;
-  let name="";if(type===2){if(p>=b.length)return null;const n=b[p++];if(p+n>b.length)return null;name=new TextDecoder().decode(b.slice(p,p+n));p+=n}
-  return{version:ver,type,total,no,name,payload:b.slice(p)};
-}
-function commitStart(s){recv={version:s.version,type:s.type,total:s.total,name:s.name,parts:[s.payload],next:2};updateRecv()}
-function handleDecoded(code){
-  const b=rawBytes(code),now=performance.now(),start=parseStart(b);
-  if(start){
-    if(!recv){commitStart(start);if(start.total===1)finishRecv();return}
-  }
-  if(recv&&eq(b,SHORT)){
-    let no,p;
-    if(recv.version===VERSION3){if(b.length<4)return;no=(b[2]<<8)|b[3];p=4}
-    else{if(b.length<3)return;no=b[2];p=3}
-    if(no===recv.next){recv.parts.push(b.slice(p));recv.next++;updateRecv();if(no===recv.total)finishRecv();return}
-  }
-  if(!recv){const key=(code.data||"")+"|"+b.length+"|"+Array.from(b.slice(0,12)).join(",");if(key===lastSeenKey&&now-lastSeenAt<350)return;lastSeenKey=key;lastSeenAt=now;const text=String(code.data||"");if(!text)return;captureRecognized(code);showNormal(text)}
-}
-function updateRecv(){const done=recv.parts.length;receiverStatus(done,recv.total);$("recvStatus").classList.remove("receiveGuide","singleQRDone");$("recvStatus").textContent="そのままQRコードにカメラを向けてください";$("bar").style.width=(done/recv.total*100)+"%"}
-
-async function copyTextReliable(text){const value=String(text??"");if(!value)return false;try{if(navigator.clipboard&&navigator.clipboard.writeText){await navigator.clipboard.writeText(value);return true}}catch(_e){}try{const ta=document.createElement("textarea");ta.value=value;ta.setAttribute("readonly","");ta.style.position="fixed";ta.style.opacity="0";document.body.appendChild(ta);ta.focus();ta.select();const ok=document.execCommand("copy");document.body.removeChild(ta);return!!ok}catch(_e){return false}}
-function showNormal(t){$("receive").classList.add("receiveDone");normalResultText=String(t??"");stopCamera();$("recvStatus").classList.remove("receiveGuide");$("recvStatus").classList.add("singleQRDone");$("recvStatus").textContent="✓ QRコード 読み取り完了";$("result").classList.remove("hidden");$("result").textContent=normalResultText;$("copy").classList.remove("hidden");$("save").classList.remove("hidden");$("copy").onclick=async()=>{const ok=await copyTextReliable(normalResultText);$("recvStatus").classList.remove("singleQRDone");$("recvStatus").textContent=ok?"✓ QRコード 読み取り完了・コピーしました":"✓ QRコード 読み取り完了（コピーに失敗）"};$("save").onclick=()=>download(new TextEncoder().encode(normalResultText),"qr.txt","text/plain")}
-function finishRecv(){stopCamera();$("receive").classList.add("receiveDone");const data=concat(...recv.parts);$("recvStatus").classList.remove("receiveGuide","singleQRDone");$("recvStatus").textContent="✓ 受信完了";$("result").classList.remove("hidden");if(recv.type===1){const t=new TextDecoder().decode(data);$("result").textContent=t;$("copy").classList.remove("hidden");$("copy").onclick=async()=>{const btn=$("copy");const ok=await copyTextReliable(t);btn.textContent=ok?"✓ コピー済み":"コピー失敗";clearTimeout(btn._feedbackTimer);btn._feedbackTimer=setTimeout(()=>{btn.textContent="コピー"},2000)};$("save").classList.remove("hidden");$("save").onclick=()=>download(data,"qr通信.txt","text/plain")}else{$("result").textContent=`📄 ${recv.name||"受信ファイル"}  ${data.length.toLocaleString()} bytes`;$("save").classList.remove("hidden");$("save").onclick=()=>download(data,recv.name||"received.bin",mimeFromName(recv.name))}}
-function mimeFromName(name=""){const n=name.toLowerCase();if(n.endsWith(".jpg")||n.endsWith(".jpeg"))return"image/jpeg";if(n.endsWith(".png"))return"image/png";if(n.endsWith(".txt"))return"text/plain";return"application/octet-stream"}
-function download(bytes,name,type){const u=URL.createObjectURL(new Blob([bytes],{type})),a=document.createElement("a");a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}
-
-$("block").value=localStorage.block||"512";$("ecc").value=localStorage.ecc||"M";$("block").onchange=e=>localStorage.block=e.target.value;$("ecc").onchange=e=>localStorage.ecc=e.target.value;
-if($("cameraResolution")){$("cameraResolution").value=localStorage.cameraResolution||"xga";$("cameraResolution").onchange=e=>localStorage.cameraResolution=e.target.value}if($("cameraFrameRate")){$("cameraFrameRate").value=localStorage.cameraFrameRate||"60";$("cameraFrameRate").onchange=e=>localStorage.cameraFrameRate=e.target.value}
-drawHomeQR();
-if("serviceWorker"in navigator)addEventListener("load",()=>navigator.serviceWorker.register("sw.js?v=083").catch(console.error));
-if($("autoInterval")){$("autoInterval").value=localStorage.autoInterval||"150";$("autoInterval").onchange=()=>{localStorage.autoInterval=$("autoInterval").value}};
-
-function measureDisplayPeriod(){const o=$("displayDiag");if(!o)return;o.textContent="測定中…";let a=[],last=performance.now(),start=last;function f(now){const d=now-last;last=now;if(d>0&&d<100)a.push(d);if(now-start<1800)return requestAnimationFrame(f);if(a.length){a.sort((x,y)=>x-y);const d=a[Math.floor(a.length/2)];o.textContent=`${(1000/d).toFixed(1)} Hz / ${d.toFixed(1)} ms`}}requestAnimationFrame(f)}
-function startCameraPeriodMeasurement(v){const o=$("cameraDiag");if(!o||!v)return;o.textContent="測定中…";let finished=false;const finish=fps=>{if(finished)return;finished=true;if(Number.isFinite(fps)&&fps>1){const ms=1000/fps;o.textContent=`${fps.toFixed(1)} fps / ${ms.toFixed(1)} ms`}else o.textContent="測定できません"};if(typeof v.requestVideoFrameCallback==="function"){let count=0,first=null,last=null;const cb=now=>{if(finished)return;if(first===null)first=now;last=now;count++;if(now-first>=2200){const elapsed=(last-first)/1000;finish(elapsed>0?(count-1)/elapsed:NaN);return}v.requestVideoFrameCallback(cb)};v.requestVideoFrameCallback(cb);setTimeout(()=>{if(!finished&&count<3)measureCameraByCurrentTime(v,finish)},2600);return}measureCameraByCurrentTime(v,finish)}
-function measureCameraByCurrentTime(v,finish){let changes=0,lastTime=v.currentTime;const start=performance.now();function poll(now){if(v.currentTime!==lastTime){lastTime=v.currentTime;changes++}if(now-start>=2500){finish(changes/((now-start)/1000));return}requestAnimationFrame(poll)}requestAnimationFrame(poll)}
-if($("measureDisplay"))$("measureDisplay").onclick=measureDisplayPeriod;
-})();
-
-// v0.80 settings parameter help
-(()=>{const o=document.getElementById("openParamHelp"),c=document.getElementById("closeParamHelp"),p=document.getElementById("paramHelp");if(!o||!c||!p)return;document.body.appendChild(p);o.addEventListener("click",()=>p.classList.remove("hidden"));c.addEventListener("click",()=>p.classList.add("hidden"));p.addEventListener("click",e=>{if(e.target===p)p.classList.add("hidden")});})();
+import {limits,usage,available,request,normalize} from './api.js';
+const $=id=>document.getElementById(id), esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])), uid=()=>crypto.randomUUID(), fmt=(v,d=2)=>v==null||!Number.isFinite(v)?'—':v.toLocaleString('ja-JP',{minimumFractionDigits:d,maximumFractionDigits:d}), time=t=>t?new Date(t).toLocaleString('ja-JP'):'不明', fresh=()=>({groups:[{id:'default',name:'米国株',symbols:[]}],stocks:{},fx:null,keys:{F:'',T:''},calls:{F:[],T:[]},health:{},theme:'auto',interval:5,fxInterval:15,charts:{}});let s=fresh();try{let old=JSON.parse(localStorage.getItem('StockDas'));if(old)s={...s,...old};}catch{}let group='all',busy=false,lastAuto=0,lastFx=0;const save=()=>localStorage.setItem('StockDas',JSON.stringify(s));const msg=x=>$('notice').textContent=x;const name=p=>p==='F'?'Finnhub':'Twelve Data';const symbols=()=>group==='all'?Object.keys(s.stocks):s.groups.find(g=>g.id===group)?.symbols||[];const market=()=>{let a=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts().map(x=>[x.type,x.value]));return !['Sat','Sun'].includes(a.weekday)&&(+a.hour*60 + +a.minute)>=570&&(+a.hour*60 + +a.minute)<960};
+function calc(ids){let a={cost:0,value:0,stock:0,fx:0,usdCost:0,usdValue:0,missing:0,usdMissing:0,count:0};for(let id of new Set(ids)){let st=s.stocks[id];if(!st)continue;for(let l of st.lots){a.count++;let q=l.qty,p=l.price,r=l.fx,v=st.quote?.value,f=s.fx?.value;a.usdCost+=q*p;if(v==null)a.usdMissing++;else a.usdValue+=q*v;a.cost+=q*p*r;if(v==null||f==null){a.missing++;continue;}a.value+=q*v*f;a.stock+=q*(v-p)*r;a.fx+=q*v*(f-r);}}return a;}
+function metrics(ids,heading){let a=calc(ids),usd=$('currency').value==='USD',bad=usd?a.usdMissing:a.missing,c=usd?a.usdCost:a.cost,v=usd?a.usdValue:a.value,d=usd?2:0;return `<small>${heading} ${bad?'／欠損 '+bad+' 件（評価額非表示）':''}</small><div class="metrics">${[['評価額',bad?null:v],['評価損益',bad?null:v-c],['損益率',bad||!c?null:(v-c)/c*100],['取得額',c],['株価要因',a.missing?null:a.stock],['為替要因',a.missing?null:a.fx]].map(([k,x],i)=>`<div><small>${k}${i===2?' (%)':i>=4?' (JPY)':' ('+(usd?'USD':'JPY')+')'}</small><b class="${i===1||i>=4?x>0?'up':x<0?'down':'':''}">${fmt(x,i===2?2:i>=4?0:d)}</b></div>`).join('')}</div>`;}
+function state(p){let u=usage(s,p),l=limits[p];return !s.keys[p]?'キー未設定':u.minute>=l.minute||u.day>=l.day?'上限到達':s.health[p]?.until>Date.now()?s.health[p].status:u.minute>=l.minute*.8||u.day>=l.day*.8?'上限接近':s.health[p]?.status==='正常'?'正常':'未確認';}
+function stamp(q){return q?`${q.source==='manual'?'手入力':name(q.source)} / ${q.status||''} / ${time(q.time)}${q.time&&Date.now()-q.time>20*60000?' / 20分超':''}`:'未取得';}
+function chart(key){let a=s.charts[key]?.points||[];if(a.length<2)return '<small>チャート未取得</small>';let vs=a.map(x=>x.v),lo=Math.min(...vs),hi=Math.max(...vs),pts=vs.map((v,i)=>`${i*300/(vs.length-1)},${90-(v-lo)/(hi-lo||1)*80}`).join(' ');return `<svg viewBox="0 0 300 100" preserveAspectRatio="none" aria-label="価格推移"><polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg><small>${esc(a[0].t)} ～ ${esc(a.at(-1).t)} / ${fmt(lo)}–${fmt(hi)}</small>`;}
+function render(){document.documentElement.dataset.theme=s.theme;$('market').textContent=(market()?'通常取引時間帯':'通常取引時間外')+'（NY時刻・休日未判定）';$('fx').innerHTML=`USD/JPY <b>${fmt(s.fx?.value,4)}</b> <small>${esc(stamp(s.fx))}</small> <button id="fxEdit">編集・チャート</button>`;$('fxEdit').onclick=fxDialog;$('api').innerHTML=['F','T'].map(p=>`<button data-api="${p}">${name(p)}: ${esc(state(p))}</button>`).join(' ');$('api').querySelectorAll('button').forEach(b=>b.onclick=()=>apiDialog(b.dataset.api));$('total').innerHTML=metrics(Object.keys(s.stocks),'全体');$('groups').replaceChildren();for(let g of [{id:'all',name:'全体'},...s.groups]){let b=document.createElement('button');b.textContent=g.name;b.className=group===g.id?'active':'';b.onclick=()=>{group=g.id;render()};$('groups').append(b)}$('subtotal').innerHTML=group==='all'?'':metrics(symbols(),'グループ集計');let filter=$('filter').value.toUpperCase();$('list').innerHTML=symbols().filter(id=>(id+' '+s.stocks[id]?.name).toUpperCase().includes(filter)).map(id=>{let st=s.stocks[id],q=st.quote,d=q?.prev>0?(q.value/q.prev-1)*100:null;return `<article><div class="bar"><strong>${esc(id)} <small>${esc(st.name)}</small></strong><button data-detail="${esc(id)}">詳細</button></div>${$('mode').value==='asset'?`<small>保有 ${fmt(st.lots.reduce((a,l)=>a+l.qty,0),4)} 株</small>${metrics([id],'銘柄')}`:$('mode').value==='chart'?chart(id):`<div class="quote">$${fmt(q?.value)} <span class="${d>0?'up':d<0?'down':''}">${fmt(q?.prev!=null?q.value-q.prev:null)} (${fmt(d)}%)</span></div>`}<small>${esc(stamp(q))}</small></article>`}).join('')||'<p class="muted">銘柄を追加してください。</p>';$('list').querySelectorAll('[data-detail]').forEach(b=>b.onclick=()=>detail(b.dataset.detail));save();}
+function dialog(title,html){$('dialogTitle').textContent=title;$('body').innerHTML=html;if(!$('dialog').open)$('dialog').showModal();}const bind=(id,fn)=>$(id).onclick=fn;const val=id=>$(id).value.trim();const field=(id,label,value='',type='text')=>`<label>${label}<input id="${id}" type="${type}" value="${esc(value)}" ${type==='number'?'step="any"':''}></label>`;const positive=id=>{let x=Number(val(id));if(!Number.isFinite(x)||x<=0)throw Error('正の数値を入力してください');return x};const safe=fn=>async()=>{try{await fn();}catch(e){alert(e.message)}};
+async function quote(id){let st=s.stocks[id];for(let p of ['F','T']){if(!available(s,p))continue;try{st.quote=normalize(p,await request(s,p,'quote',{symbol:id},save));save();return true;}catch{}}if(st.quote&&st.quote.source!=='manual')st.quote.status='更新失敗・保存値';return false;}
+async function fxUpdate(){if(!available(s,'T'))return false;try{s.fx=normalize('T',await request(s,'T','quote',{symbol:'USD/JPY'},save));return true;}catch{if(s.fx&&s.fx.source!=='manual')s.fx.status='更新失敗・保存値';return false;}}
+let cursor=0;async function refresh(manual=false){if(busy||!navigator.onLine)return;busy=true;let ok=0,fail=0;try{let ids=Object.keys(s.stocks);if(manual||Date.now()-lastFx>=s.fxInterval*60000){if(available(s,'T'))await fxUpdate();lastFx=Date.now();}if(manual||market()){for(let i=0;i<ids.length;i++){if(!available(s,'F')&&!available(s,'T'))break;let id=ids[cursor%ids.length];cursor=(cursor+1)%ids.length;await quote(id)?ok++:fail++;}lastAuto=Date.now();}msg(`更新 ${time(Date.now())}：株価成功 ${ok} / 失敗 ${fail}（未処理は次回）`);}finally{busy=false;render();}}
+function apiDialog(p){let u=usage(s,p),l=limits[p];dialog(name(p),`<p>${esc(state(p))}</p><p>毎分 ${u.minute} / ${l.minute}（残 ${Math.max(0,l.minute-u.minute)}）</p>${p==='T'?`<p>日次 ${u.day} / ${l.day}（残 ${Math.max(0,l.day-u.day)}）</p>`:''}<p>最終成功 ${time(s.health[p]?.last)}<br>再試行可能時刻 ${time(s.health[p]?.until)}<br>登録 ${Object.keys(s.stocks).length} 銘柄 / ${s.interval} 分間隔</p><small>端末内推定。1要求=1クレジットと仮定、日次UTCリセット。他端末消費は含みません。</small>`);}
+function settings(){dialog('設定',field('keyF','Finnhub APIキー',s.keys.F,'password')+field('keyT','Twelve Data APIキー',s.keys.T,'password')+field('interval','株価更新間隔（分）',s.interval,'number')+field('fxInterval','為替更新間隔（分）',s.fxInterval,'number')+`<label>テーマ<select id="theme">${['auto','light','dark'].map(x=>`<option ${s.theme===x?'selected':''}>${x}</option>`).join('')}</select></label><p>概算株価要求数/取引日：${Math.ceil(390/s.interval)*Object.keys(s.stocks).length}（為替・検索等別）</p><button id="saveSettings">保存</button><hr><button id="export">JSONバックアップ</button><label>復元<input type="file" id="import" accept=".json,application/json"></label><small>APIキーは端末内に平文保存され、バックアップには含みません。</small>`);bind('saveSettings',safe(()=>{let i=positive('interval'),f=positive('fxInterval');if(i<1||f<1)throw Error('1分以上');for(let p of ['F','T']){let k=val('key'+p);if(k!==s.keys[p])delete s.health[p];s.keys[p]=k;}s.interval=i;s.fxInterval=f;s.theme=val('theme');save();$('dialog').close();render()}));bind('export',()=>{let {keys,...data}=s;let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({version:1,data},null,2)],{type:'application/json'}));a.download='StockDas-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)});$('import').onchange=safe(async()=>{let j=JSON.parse(await $('import').files[0].text()),d=j.data;if(j.version!==1||!Array.isArray(d?.groups)||!d.stocks||!d.groups.every(g=>typeof g.name==='string'&&Array.isArray(g.symbols)&&g.symbols.every(id=>Object.hasOwn(d.stocks,id)))||!Object.values(d.stocks).every(st=>Array.isArray(st.lots)&&st.lots.every(l=>[l.qty,l.price,l.fx].every(x=>typeof x==='number'&&x>0))))throw Error('不正なバックアップ');if(confirm('現在のデータを置換しますか？')){s={...fresh(),...d,keys:s.keys,calls:s.calls,health:s.health};group='all';$('dialog').close();render()}});}
+function move(a,i,d){let j=i+d;if(j>=0&&j<a.length)[a[i],a[j]]=[a[j],a[i]];}
+function groupEdit(){dialog('グループ管理',s.groups.map((g,i)=>`<div class="panel">${field('g'+i,'名称',g.name)}<button data-g="${i},rename">変更</button> <button data-g="${i},up">↑</button> <button data-g="${i},down">↓</button> <button data-g="${i},delete">削除</button></div>`).join('')+field('newGroup','新規グループ')+'<button id="newGroupBtn">追加</button>');$('body').querySelectorAll('[data-g]').forEach(b=>b.onclick=()=>{let [i,a]=b.dataset.g.split(',');i=+i;if(a==='rename'){if(val('g'+i))s.groups[i].name=val('g'+i)}else if(a==='delete'){if(confirm('グループのみ削除しますか？')){s.groups.splice(i,1);group='all'}}else move(s.groups,i,a==='up'?-1:1);render();groupEdit()});bind('newGroupBtn',()=>{if(val('newGroup')){s.groups.push({id:uid(),name:val('newGroup'),symbols:[]});render();groupEdit()}});}
+function add(){dialog('銘柄追加',field('ticker','ティッカー')+field('company','企業名（任意）')+`<button id="search">API検索</button><div id="results"></div><label>グループ<select id="target"><option value="">全体のみ</option>${s.groups.map(g=>`<option value="${esc(g.id)}" ${group===g.id?'selected':''}>${esc(g.name)}</option>`).join('')}</select></label><button id="register">登録</button>`);bind('register',safe(()=>{let id=val('ticker').toUpperCase();if(!/^[A-Z][A-Z0-9.\-]{0,14}$/.test(id)||['CONSTRUCTOR','PROTOTYPE'].includes(id))throw Error('米国ティッカーを入力');if(!Object.hasOwn(s.stocks,id))s.stocks[id]={name:val('company'),market:'US',currency:'USD',lots:[],quote:null};let g=s.groups.find(g=>g.id===val('target'));if(g&&!g.symbols.includes(id))g.symbols.push(id);$('dialog').close();render()}));bind('search',safe(async()=>{let q=val('ticker')||val('company');if(!q)return;let p=available(s,'T')?'T':'F',j=await request(s,p,p==='T'?'symbol_search':'search',p==='T'?{symbol:q}:{q},save);let a=(p==='T'?j.data:j.result)||[];a=a.filter(x=>p==='T'?x.currency==='USD'&&x.country==='United States':!x.symbol.includes('.')).slice(0,15);$('results').replaceChildren();for(let x of a){let b=document.createElement('button');b.textContent=x.symbol+' '+(x.instrument_name||x.description||'');b.onclick=()=>{$('ticker').value=x.symbol;$('company').value=x.instrument_name||x.description||''};$('results').append(b)}if(!a.length)$('results').textContent='候補なし';}));}
+const periods={'1日':['1min',390],'1週':['15min',130],'1月':['1day',22],'3月':['1day',66],'1年':['1day',252],'5年':['1week',260]};function chartControls(id){return `<div id="plot">${chart(id)}</div><select id="period">${Object.keys(periods).map(x=>`<option>${x}</option>`).join('')}</select> <button id="loadChart">チャート取得</button>`;}function bindChart(id){bind('loadChart',safe(async()=>{let period=val('period'),[interval,outputsize]=periods[period],old=s.charts[id];if(old?.period===period&&Date.now()-old.fetched<300000)return;let j=await request(s,'T','time_series',{symbol:id,interval,outputsize,timezone:'UTC'},save);let points=(j.values||[]).map(x=>({t:x.datetime,v:Number(x.close)})).filter(x=>Number.isFinite(x.v)).reverse();if(!points.length)throw Error('チャートデータなし');s.charts[id]={points,period,fetched:Date.now()};save();$('plot').innerHTML=chart(id);render()}));}
+function manualQuote(old,value,prev=null){return {...old,value,prev,source:'manual',time:Date.now(),fetched:Date.now(),status:'手入力'};}
+function fxDialog(){dialog('USD/JPY',field('manualFx','手入力為替',s.fx?.value,'number')+'<button id="saveFx">保存</button> <button id="getFx">API取得</button>'+chartControls('USD/JPY'));bind('saveFx',safe(()=>{s.fx=manualQuote(null,positive('manualFx'));render();fxDialog()}));bind('getFx',safe(async()=>{if(!await fxUpdate())throw Error('為替取得不可');render();fxDialog()}));bindChart('USD/JPY');}
+function detail(id){let st=s.stocks[id],q=st.quote;dialog(id+' '+st.name,`<p>現在値 $${fmt(q?.value)} / ${esc(stamp(q))}</p><div class="metrics">${[['前日終値','prev'],['始値','open'],['高値','high'],['安値','low'],['出来高','volume'],['平均出来高','average'],['52週高値','yearHigh'],['52週安値','yearLow']].filter(([k,v])=>q?.[v]!=null).map(([k,v])=>`<div>${k}<b>${fmt(q[v])}</b></div>`).join('')}</div>${q?.yearHigh>q?.yearLow?`<p>52週レンジ位置 ${fmt((q.value-q.yearLow)/(q.yearHigh-q.yearLow)*100,1)}%</p>`:''}<button id="getQuote">株価取得</button> <button id="getDetail">詳細取得</button>${field('manualPrice','手入力株価',q?.value,'number')}${field('manualPrev','前日終値（任意）',q?.prev,'number')}<button id="savePrice">保存</button>${chartControls(id)}<h3>購入記録</h3>${st.lots.map((l,i)=>`<div class="panel">${fmt(l.qty,4)} 株 × $${fmt(l.price)} / 為替 ${fmt(l.fx)}<br><small>${esc(l.date)} ${esc(l.memo)} 手数料 ${esc(l.fee??'—')}</small><br><button data-lot="${i},edit">編集</button> <button data-lot="${i},delete">削除</button></div>`).join('')}<button id="newLot">＋ 購入記録</button><h3>グループ</h3>${s.groups.map((g,i)=>`<div class="bar"><label><input style="width:auto;min-height:0" type="checkbox" data-member="${i}" ${g.symbols.includes(id)?'checked':''}> ${esc(g.name)}</label>${g.symbols.includes(id)?`<button data-order="${i},-1">↑</button><button data-order="${i},1">↓</button>`:''}</div>`).join('')}<button id="deleteStock">銘柄を全体から削除</button>`);bind('getQuote',safe(async()=>{await quote(id);render();detail(id)}));bind('getDetail',safe(async()=>{let d=normalize('T',await request(s,'T','quote',{symbol:id},save));st.quote=available(s,'F')&&q?.source==='F'?{...d,...q,volume:d.volume,average:d.average,yearHigh:d.yearHigh,yearLow:d.yearLow}:d;render();detail(id)}));bind('savePrice',safe(()=>{st.quote=manualQuote(null,positive('manualPrice'),val('manualPrev')?positive('manualPrev'):null);render();detail(id)}));bindChart(id);bind('newLot',()=>lot(id));$('body').querySelectorAll('[data-lot]').forEach(b=>b.onclick=()=>{let [i,a]=b.dataset.lot.split(',');if(a==='edit')lot(id,+i);else if(confirm('購入記録を削除しますか？')){st.lots.splice(+i,1);render();detail(id)}});$('body').querySelectorAll('[data-member]').forEach(b=>b.onchange=()=>{let g=s.groups[+b.dataset.member];g.symbols=b.checked?[...new Set([...g.symbols,id])]:g.symbols.filter(x=>x!==id);render();detail(id)});$('body').querySelectorAll('[data-order]').forEach(b=>b.onclick=()=>{let [i,d]=b.dataset.order.split(',').map(Number),a=s.groups[i].symbols;move(a,a.indexOf(id),d);render();detail(id)});bind('deleteStock',()=>{if(confirm('購入記録も含め削除しますか？')){delete s.stocks[id];delete s.charts[id];s.groups.forEach(g=>g.symbols=g.symbols.filter(x=>x!==id));$('dialog').close();render()}});}
+function lot(id,i){let st=s.stocks[id],l=st.lots[i]||{};dialog('購入記録 '+id,field('qty','株数',l.qty,'number')+field('price','購入単価 USD',l.price,'number')+field('rate','購入時 USD/JPY',l.fx,'number')+field('date','購入日',l.date,'date')+field('fee','手数料（参考・計算対象外）',l.fee)+field('memo','メモ',l.memo)+'<button id="saveLot">保存</button> <button id="backLot">戻る</button>');bind('saveLot',safe(()=>{let x={id:l.id||uid(),qty:positive('qty'),price:positive('price'),fx:positive('rate'),date:val('date'),fee:val('fee'),memo:val('memo')};if(i==null)st.lots.push(x);else st.lots[i]=x;render();detail(id)}));bind('backLot',()=>detail(id));}
+bind('close',()=>$('dialog').close());bind('refresh',()=>refresh(true));bind('settings',settings);bind('groupEdit',groupEdit);bind('add',add);$('mode').onchange=render;$('currency').onchange=render;$('filter').oninput=render;window.addEventListener('online',()=>msg('オンライン'));window.addEventListener('offline',()=>msg('オフライン：保存値表示'));render();if(s.keys.F||s.keys.T)refresh(true);setInterval(()=>{if(!document.hidden&&Date.now()-lastAuto>=s.interval*60000&&(market()||Date.now()-lastFx>=s.fxInterval*60000))refresh()},15000);if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>msg('オフライン機能の登録失敗'));
