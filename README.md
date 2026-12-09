@@ -1,4 +1,4 @@
-# 株価ダス StockDas v0.10
+# 株価ダス StockDas v0.11
 
 GitHub Pages の StockDas リポジトリのルートに全ファイルを配置し、Pages を有効化してください。HTTPSで開き、設定でAPIキーを入力します。キーなしでも手入力・管理が可能です。iOS Safariの共有メニューからホーム画面に追加できます。
 
