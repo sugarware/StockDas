@@ -20,3 +20,6 @@ html,body{height:100%;overflow:hidden;overscroll-behavior:none}body{display:flex
 
 /* v0.19 */
 #titlebar #session:disabled{opacity:.55;cursor:default}
+
+/* v0.20 */
+#titlebar .bar strong{font-size:21px;line-height:1.1;white-space:nowrap}#titlebar .bar strong small{display:block;font-size:10px;font-weight:400}#titlebar #session{font-size:13px;font-weight:600;white-space:nowrap;color:#c66b23;padding:0 3px}#titlebar #session[data-open=true]{color:var(--fg)}@media(max-width:390px){#titlebar .bar strong{font-size:18px}}
