@@ -29,3 +29,6 @@ html,body{height:100%;overflow:hidden;overscroll-behavior:none}body{display:flex
 
 /* v0.22 */
 #titlebar .bar strong{font-size:26px;display:flex;align-items:baseline;gap:4px;flex-wrap:nowrap;letter-spacing:-.6px}#titlebar .bar strong small{display:inline;font-size:10px;letter-spacing:0;flex:none}#mode{flex:1;min-width:0} @media(max-width:390px){#titlebar .bar strong{font-size:23px;gap:3px}#titlebar .bar strong small{font-size:9px}} @media(max-width:350px){#titlebar .bar strong{font-size:20px;gap:2px}#titlebar .bar strong small{font-size:8px}#titlebar #refresh{width:82px;min-width:82px;flex-basis:82px}}
+
+/* v0.23 */
+#titlebar #refresh,#titlebar #settings{height:38px;min-height:38px;padding-block:0;line-height:1.2}
