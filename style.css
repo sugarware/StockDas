@@ -60,3 +60,7 @@ html,body{height:100%;overflow:hidden;overscroll-behavior:none}body{display:flex
 
 /* v0.32 chart action beside exchange rate; explicit API label */
 .fx-line #fxEdit{margin-left:auto;flex:none;white-space:nowrap;font-size:12px;min-height:36px;padding:4px 6px}.fx-line .fx-time{margin-left:0;flex:none}.fx-line b{white-space:nowrap}#api .api-label{font-size:12px;white-space:nowrap;flex:none}@media(max-width:350px){#api .api-label{font-size:11px}.fx-line #fxEdit{font-size:11px;padding-inline:4px}}@media(max-width:330px){#api .api-label,#api .api-signal{font-size:10px}.fx-line{gap:3px}.fx-line small{font-size:10px}.fx-line b{font-size:16px}}
+
+/* v0.33: fixed API identifiers and matched header action sizes */
+#api #apiDetails,.fx-line #fxEdit{box-sizing:border-box;width:60px;min-height:38px;font-size:12px;padding:4px 6px;white-space:nowrap}
+@media(max-width:350px){#api #apiDetails,.fx-line #fxEdit{width:54px;font-size:11px;padding-inline:4px}}
