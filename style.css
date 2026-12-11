@@ -64,3 +64,6 @@ html,body{height:100%;overflow:hidden;overscroll-behavior:none}body{display:flex
 /* v0.33: fixed API identifiers and matched header action sizes */
 #api #apiDetails,.fx-line #fxEdit{box-sizing:border-box;width:60px;min-height:38px;font-size:12px;padding:4px 6px;white-space:nowrap}
 @media(max-width:350px){#api #apiDetails,.fx-line #fxEdit{width:54px;font-size:11px;padding-inline:4px}}
+
+/* v0.34: right-aligned actions, left-aligned API indicators */
+.fx-line .fx-time{margin-left:auto}.fx-line #fxEdit{margin-left:0}#api{justify-content:flex-start}#api #apiDetails{margin-left:auto}
