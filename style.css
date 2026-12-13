@@ -67,3 +67,9 @@ html,body{height:100%;overflow:hidden;overscroll-behavior:none}body{display:flex
 
 /* v0.34: right-aligned actions, left-aligned API indicators */
 .fx-line .fx-time{margin-left:auto}.fx-line #fxEdit{margin-left:0}#api{justify-content:flex-start}#api #apiDetails{margin-left:auto}
+
+#dialog > .bar{position:sticky;top:-12px;z-index:2;background:var(--bg);padding:8px 0;flex-wrap:nowrap;}
+#dialogTitle{flex:1;min-width:0;}
+#register{margin-right:8px;flex-shrink:0;}
+#register[hidden]{display:none;}
+#settings.update-available{border:2px solid #ef4444;box-shadow:0 0 0 1px #ef4444;}
